@@ -1,0 +1,13 @@
+{
+  "name": "bbam-booking",
+  "private": true,
+  "scripts": {
+    "test": "npm run test:backend && npm run test:frontend",
+    "test:backend": "node tests/backend.cjs",
+    "test:frontend": "node tests/frontend.cjs",
+    "dev": "node tests/preview.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

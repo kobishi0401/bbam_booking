@@ -36,6 +36,7 @@ body{font-family:'Noto Sans TC',sans-serif;background:#f0f5ff;color:#2c4a6e;min-
 .cal-cell:active{transform:scale(.92)}
 .cal-cell.empty,.cal-cell.past{pointer-events:none;color:#c8d8e8}
 .cal-cell.weekday{background:var(--chip);border:.5px solid var(--chip-bd);color:var(--text)}
+.cal-cell.day-full{background:#f0f2f5;border-color:#dce1e8;color:#626f7c}
 .cal-cell.weekday:active{background:var(--mist)}
 .cal-cell.weekday.selected{background:var(--sel);color:#fff;border-color:var(--sel)}
 .cal-cell.special-closed{background:var(--err-bg);color:var(--err-tx);border:.5px solid var(--err-bd);cursor:pointer}
@@ -49,7 +50,9 @@ body{font-family:'Noto Sans TC',sans-serif;background:#f0f5ff;color:#2c4a6e;min-
 .time-chip{padding:clamp(10px,3vw,12px) 4px;text-align:center;font-size:clamp(12px,3.5vw,13px);border:.5px solid var(--chip-bd);border-radius:10px;cursor:pointer;background:var(--chip);color:var(--text);transition:background .12s,transform .1s;line-height:1.35;touch-action:manipulation;-webkit-user-select:none;user-select:none}
 .time-chip:active{transform:scale(.94)}
 .time-chip.selected{background:var(--sel);border-color:var(--sel);color:#fff}
-.time-chip.too-soon{background:#f5f5f5;color:#c0c8d0;pointer-events:none;border-color:#e0e8f0;font-size:10px}
+.time-chip.too-soon{background:#f5f5f5;color:#697986;pointer-events:none;border-color:#e0e8f0}
+.time-chip span{display:block;font-size:11px}
+#slotNotice:not(:empty){margin-bottom:.75rem;color:var(--text);font-size:13px;line-height:1.6}
 .form-row{display:grid;grid-template-columns:1fr;gap:10px;margin-bottom:10px}
 @media(min-width:420px){.form-row{grid-template-columns:1fr 1fr}}
 .form-group{display:flex;flex-direction:column;gap:5px}
@@ -93,7 +96,8 @@ body{font-family:'Noto Sans TC',sans-serif;background:#f0f5ff;color:#2c4a6e;min-
 <div class="page">
   <div class="logo-bar">
     <img src="data:image/jpeg;base64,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" alt="BBAM">
-    <p>週一至週六　　14:00 – 20:00　最晚預約 19:30　｜　週日休息</p>
+    <p>每組 1 小時，14:00 起開放，最晚 19:30 開始（20:30 結束）</p>
+    <p>週一至週五每天限 3 組，週六不限組數，週日公休</p>
   </div>
   <div class="card" id="initLoading">
     <div class="init-loading">
@@ -119,11 +123,13 @@ body{font-family:'Noto Sans TC',sans-serif;background:#f0f5ff;color:#2c4a6e;min-
     </div>
     <div class="cal-note">
       <div class="note-item"><div class="note-dot" style="background:#86a6ca"></div>可預約</div>
+      <div class="note-item"><div class="note-dot" style="background:#f0f2f5;border:1px solid #a6b0bc"></div>已額滿</div>
       <div class="note-item"><div class="note-dot" style="background:#fff0f0;border:1px solid #f5c8c8"></div>公休</div>
     </div>
   </div>
   <div class="card" id="slotSection" style="display:none">
     <p class="sec-label">選擇時段</p>
+    <p id="slotNotice" role="status"></p>
     <div class="time-grid" id="timeGrid"></div>
   </div>
   <div class="card" id="formSection" style="display:none">
@@ -145,7 +151,7 @@ body{font-family:'Noto Sans TC',sans-serif;background:#f0f5ff;color:#2c4a6e;min-
     <div class="policy-box">
       <span class="policy-title">&#128203; 預約視同同意以下條款</span>
       <ol>
-        <li>預約時段僅保留 <strong>15 分鐘</strong>，逾時未到視同自動取消。如有特殊情況延遲，請於預約時間前主動告知。</li>
+        <li>若遲到，我們會保留您的預約 <strong>15 分鐘</strong>，逾時未到視同自動取消。如有特殊情況延遲，請於預約時間前主動告知。</li>
         <li>如需取消，請於預約當日 <strong>中午 12:00 前</strong>主動告知，以便調整後續安排。</li>
         <li>無故爽約、或逾時未到且未事先告知者，<strong>下次預約須預付保證金 $200</strong>，當日可直接現場退還或折抵消費。</li>
       </ol>
@@ -229,40 +235,77 @@ function setupBot(){
 }
 function resetBot(){botToken='';if(botWidget!==null&&window.turnstile)turnstile.reset(botWidget);updateSubmit();}
 function isSlotAvailableByTime(date,slot){return Date.parse(dateKey(date)+'T'+slot+':00+08:00')>=Date.now()+BUFFER_HOURS*3600000;}
+function dayIsFull(slots){
+  return slots && slots.some(function(s){return s.reason==='day_full'||s.state==='full';}) &&
+    !slots.some(function(s){return s.state==='available';});
+}
 function renderCalendar(){
   var grid=ge('calGrid');grid.querySelectorAll('.cal-cell').forEach(function(c){c.remove();});
   ge('calTitle').textContent=viewYear+' 年 '+(viewMonth+1)+' 月';ge('prevBtn').disabled=isAtMin();ge('nextBtn').disabled=isAtMax();
-  var first=new Date(viewYear,viewMonth,1).getDay(),days=new Date(viewYear,viewMonth+1,0).getDate(),today=taipeiNow();
+  var firstDay=new Date(viewYear,viewMonth,1),first=firstDay.getDay(),days=new Date(viewYear,viewMonth+1,0).getDate(),today=taipeiNow();
+  var cached=monthCache[monthKey(firstDay)];
   for(var i=0;i<first;i++){var empty=document.createElement('div');empty.className='cal-cell empty';grid.appendChild(empty);}
   for(var d=1;d<=days;d++){
     var date=new Date(viewYear,viewMonth,d),key=dateKey(date),special=SPECIAL_DAYS[key],cell=document.createElement('div');cell.textContent=d;cell.className='cal-cell';
     if(date<today){cell.classList.add('past');}
     else if(date.getDay()===0){cell.classList.add('sunday');}
     else if(special&&special.type==='closed'){
-      cell.classList.add('special-closed');(function(sp){cell.addEventListener('click',function(){slotLoad++;selectedDate=null;selectedSlot=null;renderCalendar();ge('slotSection').style.display='none';ge('formSection').style.display='none';updateSubmit();});})(special);
-    }else{cell.classList.add('weekday');if(selectedDate&&dateKey(selectedDate)===key)cell.classList.add('selected');(function(dt){cell.addEventListener('click',function(){selectDate(dt);});})(date);}
+      cell.classList.add('special-closed');(function(sp){cell.addEventListener('click',function(){if(submitting)return;slotLoad++;selectedDate=null;selectedSlot=null;renderCalendar();ge('slotSection').style.display='none';ge('formSection').style.display='none';updateSubmit();});})(special);
+    }else{
+      cell.classList.add('weekday');
+      if(cached&&dayIsFull(cached.data.days[key])){
+        cell.classList.add('day-full');
+        cell.setAttribute('aria-label',key+' 已額滿');
+      }
+      if(selectedDate&&dateKey(selectedDate)===key)cell.classList.add('selected');
+      (function(dt){cell.addEventListener('click',function(){selectDate(dt);});})(date);
+    }
     grid.appendChild(cell);
   }
 }
 function selectDate(date){if(submitting)return;selectedDate=date;selectedSlot=null;pendingRequest=null;renderCalendar();renderSlots(date);}
-function renderSlots(date){
-  var load=++slotLoad,key=dateKey(date);selectedSlot=null;slotStates={};updateSubmit();ge('slotSection').style.display='block';ge('formSection').style.display='none';ge('timeGrid').textContent='讀取時段中…';
+function renderSlots(date,notice){
+  var load=++slotLoad,key=dateKey(date),previous=monthCache[monthKey(date)];selectedSlot=null;slotStates={};updateSubmit();ge('slotSection').style.display='block';ge('formSection').style.display='none';ge('timeGrid').textContent='讀取時段中…';
+  ge('slotNotice').textContent=notice||'';
 
   return loadMonth(monthKey(date)).then(function(data){
     if(load!==slotLoad||!selectedDate||dateKey(selectedDate)!==key)return;
-    applyMonth(data);var r={date:key,slots:data.days[key]};
-    if(r.date!==key||!Array.isArray(r.slots)||r.slots.length!==SLOTS.length)throw new Error('時段資料不完整');
-    SLOTS.forEach(function(slot){var matches=r.slots.filter(function(s){return s.slot===slot;});if(matches.length!==1||['available','past','blocked','full'].indexOf(matches[0].state)<0)throw new Error('時段資料不正確');slotStates[slot]=matches[0].state;});
+    applyMonth(data);
+    if(!previous||previous.data!==data)renderCalendar();
+    var slots=data.days[key];
+    if(!slots)throw new Error('時段資料不完整');
+    if(dayIsFull(slots))ge('slotNotice').textContent='當日預約已額滿，請選擇其他日期。';
+    var bySlot={};slots.forEach(function(s){bySlot[s.slot]=s;});
     var grid=ge('timeGrid');grid.innerHTML='';SLOTS.forEach(function(slot){
-      var state=slotStates[slot];if(state==='available'&&!isSlotAvailableByTime(date,slot))state='past';slotStates[slot]=state;
+      var state=bySlot[slot].state;if(state==='available'&&!isSlotAvailableByTime(date,slot))state='past';slotStates[slot]=state;
       var chip=document.createElement('button');chip.type='button';chip.className='time-chip';chip.dataset.slot=slot;chip.textContent=slot;
-      if(state!=='available'){chip.classList.add('too-soon');chip.disabled=true;var label=document.createElement('span');label.style.display='block';label.style.fontSize='10px';label.textContent={past:'時間已過',blocked:'不開放',full:'已預約'}[state];chip.appendChild(label);}
+      if(state!=='available'){
+        chip.classList.add('too-soon');chip.disabled=true;
+        var label=document.createElement('span');
+        var reason=bySlot[slot].reason;
+        label.textContent=reason==='day_full'?'當日已滿':reason==='reserved'?'時段重疊':{past:'時間已過',blocked:'不開放',full:'已預約'}[state];
+        chip.appendChild(label);
+      }
       else chip.addEventListener('click',function(){selectSlot(slot);});grid.appendChild(chip);
     });
   }).catch(function(){if(load!==slotLoad)return;slotStates={};ge('timeGrid').textContent='時段暫時無法載入，請重新選擇日期。';});
 }
 function selectSlot(slot){if(submitting||slotStates[slot]!=='available')return;if(!isSlotAvailableByTime(selectedDate,slot)){renderSlots(selectedDate);return;}selectedSlot=slot;pendingRequest=null;ge('timeGrid').querySelectorAll('.time-chip').forEach(function(c){c.classList.toggle('selected',c.dataset.slot===slot);});ge('formSection').style.display='block';showErr('');updateSubmit();ge('formSection').scrollIntoView({behavior:'smooth',block:'start'});}
-function changeMonth(delta){if(submitting||(delta<0&&isAtMin())||(delta>0&&isAtMax()))return;var date=new Date(viewYear,viewMonth+delta,1);viewYear=date.getFullYear();viewMonth=date.getMonth();slotLoad++;selectedDate=null;selectedSlot=null;pendingRequest=null;ge('slotSection').style.display='none';ge('formSection').style.display='none';updateSubmit();renderCalendar();var key=monthKey(date);loadMonth(key).then(function(data){if(viewYear===date.getFullYear()&&viewMonth===date.getMonth()){applyMonth(data);renderCalendar();}}).catch(function(){});}
+function refreshCalendar(){
+  renderCalendar();
+  var key=monthKey(new Date(viewYear,viewMonth,1));
+  loadMonth(key).then(function(data){
+    if(key!==monthKey(new Date(viewYear,viewMonth,1)))return;
+    applyMonth(data);renderCalendar();
+  }).catch(function(){}); // Selecting a day retries a failed month load.
+}
+function changeMonth(delta){
+  if(submitting||(delta<0&&isAtMin())||(delta>0&&isAtMax()))return;
+  var date=new Date(viewYear,viewMonth+delta,1);viewYear=date.getFullYear();viewMonth=date.getMonth();
+  slotLoad++;selectedDate=null;selectedSlot=null;pendingRequest=null;
+  ge('slotSection').style.display='none';ge('formSection').style.display='none';
+  updateSubmit();refreshCalendar();
+}
 ge('prevBtn').addEventListener('click',function(){changeMonth(-1);});ge('nextBtn').addEventListener('click',function(){changeMonth(1);});
 ge('policyCheck').addEventListener('change',updateSubmit);
 ge('submitBtn').addEventListener('click',function(){
@@ -287,11 +330,14 @@ ge('submitBtn').addEventListener('click',function(){
       ge('successDetail').textContent=text;ge('successOverlay').style.display='flex';return;
     }
     if(result.code!=='SERVICE_UNAVAILABLE')pendingRequest=null;
-    if(result.code==='SLOT_FULL'||result.code==='UNAVAILABLE'){renderSlots(selectedDate);showErr('此時段已無法預約，請重新選擇時段。');}
+    if(result.code==='DAY_FULL'||result.code==='SLOT_FULL'||result.code==='UNAVAILABLE'){
+      renderSlots(selectedDate,result.code==='DAY_FULL'?'當日預約已額滿，請選擇其他日期。':'此時段已無法預約，請重新選擇時段。');
+      ge('slotSection').scrollIntoView({behavior:'smooth',block:'start'});
+    }
     else showErr(result.message||'送出失敗，請稍後再試');
   }).catch(function(){showErr('尚無法確認提交結果，請保留原資料重試或聯繫客服。');}).finally(function(){submitting=false;ge('loadingOverlay').style.display='none';resetBot();updateSubmit();});
 });
-function resetForm(){slotLoad++;selectedDate=null;selectedSlot=null;pendingRequest=null;ge('slotSection').style.display='none';ge('formSection').style.display='none';['fName','fPhone','fEmail','fCount'].forEach(function(id){ge(id).value='';});ge('policyCheck').checked=false;showErr('');resetBot();renderCalendar();window.scrollTo({top:0,behavior:'smooth'});}
+function resetForm(){slotLoad++;selectedDate=null;selectedSlot=null;pendingRequest=null;ge('slotSection').style.display='none';ge('formSection').style.display='none';['fName','fPhone','fEmail','fCount'].forEach(function(id){ge(id).value='';});ge('policyCheck').checked=false;showErr('');resetBot();refreshCalendar();window.scrollTo({top:0,behavior:'smooth'});}
 ge('backBtn').addEventListener('click',function(){ge('successOverlay').style.display='none';resetForm();});
 ge('warningBackBtn').addEventListener('click',function(){ge('warningOverlay').style.display='none';resetForm();});
 var loadingMsgs=['載入預約系統中，請稍候⋯','正在讀取預約資訊⋯','謝謝您的耐心等待'],msgIndex=0,msgTimer=setInterval(function(){msgIndex=(msgIndex+1)%loadingMsgs.length;ge('loadingMsg').textContent=loadingMsgs[msgIndex];},3000);

@@ -1,27 +1,155 @@
-const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),crypto=require('crypto');
+const assert=require('assert/strict');
+const {fixture}=require('./fixture.cjs');
 let tests=0;
 function check(name,fn){fn();tests++;console.log('PASS '+name);}
-function sheet(name,data){return {data,getName:()=>name,getDataRange(){return {getValues:()=>this.data.map(r=>r.slice())};},getMaxColumns:()=>27,getLastRow(){return this.data.length;},appendRow(r){this.data.push(r);},getRange(row,col,height=1,width=1){const self=this;return {getValues:()=>Array.from({length:height},(_,i)=>Array.from({length:width},(_,j)=>self.data[row-1+i]?.[col-1+j]??'')),getValue:()=>self.data[row-1]?.[col-1]??'',setValue(v){self.data[row-1][col-1]=v;},setValues(v){v.forEach((r,i)=>r.forEach((x,j)=>{self.data[row-1+i][col-1+j]=x;}));}};}};}
-function fixture(){
-  const headers=['time','name','phone','email','date','slot','count','status',...Array(5).fill(''), '請求ID','內容指紋','回應JSON','通知狀態JSON','日曆事件ID','日曆ID'];
-  const bookings=sheet('工作室預約紀錄',[headers]),log=sheet('提交紀錄',[['time','phone','id','digest','response','notifications']]),holidays=sheet('公休日設定',[['date','reason','slots']]),settings=sheet('系統設定',[['key','value'],['buffer_hours','3']]);
-  const properties={SHEET_ID:'test',BOOKING_META_COLUMN:'14',ALLOW_UNPROTECTED_TEST_ONLY:'true'};
-  let locked=false,flushes=0;
-  const context={console,Date,PropertiesService:{getScriptProperties:()=>({getProperty:k=>properties[k]??null})},SpreadsheetApp:{openById:()=>({getSheetByName:n=>[bookings,log,holidays,settings].find(s=>s.getName()===n)}),flush:()=>flushes++},LockService:{getScriptLock:()=>({tryLock:()=>{if(locked)return false;locked=true;return true;},releaseLock:()=>{locked=false;}})},Logger:{log:()=>{}},ContentService:{MimeType:{JSON:'json'},createTextOutput:text=>({setMimeType:()=>({text})})},Utilities:{getUuid:()=>crypto.randomUUID(),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},computeDigest:(alg,text)=>[...crypto.createHash('sha256').update(text).digest()],formatDate:(d,tz,fmt)=>{const p=new Intl.DateTimeFormat('sv-SE',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(d);return fmt==='HH:mm'?p.slice(11,16):fmt==='yyyy-MM-dd'?p.slice(0,10):p;}}};
-  context.Date=class extends Date {constructor(...args){super(...(args.length?args:['2026-10-09T00:00:00+08:00']));}static now(){return Date.parse('2026-10-09T00:00:00+08:00');}};
-  vm.createContext(context);vm.runInContext(fs.readFileSync('backend/code.js','utf8'),context);const deliver=context.deliverNotifications;context.deliverNotifications=()=>{};
-  const now=new Date('2026-10-09T00:00:00+08:00');
-  const payload={name:'Test',phone:'0912345678',email:'test@example.com',date:'2026-10-10',slot:'14:00',count:5,requestId:'request_1234567890'};
-  return {c:context,bookings,log,holidays,settings,properties,deliver,now,payload,post:p=>JSON.parse(context.doPost({postData:{contents:JSON.stringify(p)}}).text)};
+function slotStates(f,date){
+  const get=parameter=>JSON.parse(f.c.doGet({parameter}).text);
+  const daily=get({action:'getAvailability',date});
+  const monthly=get({action:'getMonthAvailability',month:date.slice(0,7)});
+  assert.equal(daily.status,'ok');
+  assert.equal(monthly.status,'ok');
+  assert.deepEqual(monthly.days[date],daily.slots);
+  return Object.fromEntries(daily.slots.map(({slot,state,reason})=>{
+    if(reason==='reserved'||reason==='day_full'){
+      assert.equal(state,'blocked');
+      return [slot,reason];
+    }
+    return [slot,state];
+  }));
 }
-check('Saturday and weekdays use the same availability rules',()=>{const f=fixture();assert.equal(f.c.availability('2026-10-10',f.bookings.data,{}, {buffer_hours:3},f.now)[0].state,'available');});
+function submitGroup(f,date,slot,group,count=5){
+  return f.post({...f.payload,date,slot,count,phone:'091234567'+group,requestId:'request_booking_'+group});
+}
+check('An empty Saturday is open for bookings',()=>{const f=fixture();assert.equal(f.c.availability('2026-10-10',f.bookings.data,{}, {buffer_hours:3},f.now)[0].state,'available');});
+check('17:30 reserves both overlapping starts but allows an exact hour on either side',()=>{
+  const f=fixture(),date='2026-10-12';
+  assert.equal(submitGroup(f,date,'17:30',1).status,'ok');
+  const states=slotStates(f,date);
+  assert.equal(states['17:30'],'full');
+  assert.equal(states['17:00'],'reserved');
+  assert.equal(states['18:00'],'reserved');
+  assert.equal(states['16:30'],'available');
+  assert.equal(states['18:30'],'available');
+  assert.equal(submitGroup(f,date,'17:00',2).code,'SLOT_FULL');
+  assert.equal(submitGroup(f,date,'18:00',3).code,'SLOT_FULL');
+  assert.equal(submitGroup(f,date,'18:30',4).status,'ok');
+  assert.equal(submitGroup(f,date,'16:30',5).status,'ok');
+  assert.equal(f.bookings.data.length,4);
+});
+check('Monday through Friday cap groups per day across phones, regardless of group size',()=>{
+  for(const date of ['2026-10-12','2026-10-13','2026-10-14','2026-10-15','2026-10-16']){
+    const f=fixture();
+    for(const [i,slot] of ['14:00','15:00','16:00'].entries()){
+      assert.equal(submitGroup(f,date,slot,i,[5,1,2][i]).status,'ok');
+    }
+    const states=slotStates(f,date);
+    assert.equal(states['18:30'],'day_full',date);
+    assert.ok(!Object.values(states).includes('available'),date);
+    assert.equal(submitGroup(f,date,'18:30',3).code,'DAY_FULL');
+    assert.equal(f.bookings.data.length,4);
+    assert.equal(slotStates(f,'2026-10-19')['14:00'],'available');
+  }
+});
+check('Earlier groups count all day, including when their start times have passed',()=>{
+  const f=fixture(),date='2026-10-09';
+  for(const slot of ['14:00','15:00','16:00'])f.bookings.data.push(['','','','',date,slot,1,'確認']);
+  const now=new Date(date+'T16:30:00+08:00');
+  const slots=f.c.monthAvailability('2026-10',now).days[date];
+  assert.equal(slots[0].state,'past');
+  assert.equal(slots.at(-1).reason,'day_full');
+  f.bookings.data[1][7]='取消';
+  assert.equal(f.c.availability(date,f.bookings.data,{}, {buffer_hours:3},now).at(-1).state,'available');
+});
+check('The API advertises the same limits for settings and monthly availability',()=>{
+  const f=fixture();
+  const settings=JSON.parse(f.c.doGet({parameter:{action:'getSettings'}}).text).settings;
+  assert.equal(settings.booking_minutes,60);
+  assert.equal(settings.weekday_group_limit,3);
+  assert.deepEqual(settings,JSON.parse(JSON.stringify(f.c.monthAvailability('2026-10',f.now).settings)));
+});
+check('Saturday accepts a fourth group and still requires an hour between starts',()=>{
+  const f=fixture(),date='2026-10-17';
+  for(const [i,slot] of ['14:00','15:00','16:00','17:30'].entries()){
+    assert.equal(submitGroup(f,date,slot,i).status,'ok');
+  }
+  const states=slotStates(f,date);
+  assert.equal(states['18:00'],'reserved');
+  assert.equal(states['18:30'],'available');
+  assert.equal(submitGroup(f,date,'18:00',4).code,'SLOT_FULL');
+});
+check('Sheet date and time cells use Taipei time for overlap and the daily limit',()=>{
+  const f=fixture(),date='2026-10-13',day=new Date(date+'T00:00:00+08:00');
+  f.bookings.data.push(['','','','',day,new Date(date+'T17:30:00+08:00'),1,'確認']);
+  assert.equal(slotStates(f,date)['18:00'],'reserved');
+  for(const slot of ['14:00','15:00'])f.bookings.data.push(['','','','',date,slot,1,'確認']);
+  assert.equal(slotStates(f,date)['18:30'],'day_full');
+});
+check('Cancellation frees the group quota and hour, unpaid rows use neither',()=>{
+  const f=fixture(),date='2026-10-13';
+  for(const slot of ['14:00','15:00','17:30'])f.bookings.data.push(['','','','',date,slot,1,'確認']);
+  for(const status of ['待付款','待付保證金','未付款'])f.bookings.data.push(['','','','',date,'17:30',1,status]);
+  assert.equal(slotStates(f,date)['18:30'],'day_full');
+  f.bookings.data[3][7]='取消';
+  const states=slotStates(f,date);
+  for(const slot of ['17:00','17:30','18:00'])assert.equal(states[slot],'available');
+  assert.equal(submitGroup(f,date,'18:00',1).status,'ok');
+});
+check('Payment confirmation rechecks a conflicting hour and the weekday quota',()=>{
+  const f=fixture(),date='2026-10-14';
+  f.bookings.data.push(['','Test',f.payload.phone,f.payload.email,date,'18:00',1,'待付款']);
+  assert.equal(submitGroup(f,date,'17:30',1).status,'ok');
+  assert.throws(()=>f.c.confirmDepositRow(f.bookings,2),/無空位|時段/);
+  assert.equal(f.bookings.data[1][7],'待付款');
+  f.bookings.data[1][5]='18:30';
+  assert.equal(submitGroup(f,date,'14:00',2).status,'ok');
+  assert.equal(submitGroup(f,date,'15:00',3).status,'ok');
+  assert.throws(()=>f.c.confirmDepositRow(f.bookings,2),/無空位|額滿|上限/);
+  assert.equal(f.bookings.data[1][7],'待付款');
+  f.bookings.data[3][7]='取消';
+  assert.equal(f.c.confirmDepositRow(f.bookings,2).status,'ok');
+  assert.equal(f.bookings.data[1][7],'確認');
+});
+check('Calendar events reserve one hour in Taipei time',()=>{
+  const {c,payload:p}=fixture();
+  let event;
+  c.CalendarApp={getDefaultCalendar:()=>({
+    getId:()=>'test',
+    createEvent(title,start,end){event={start,end};return {getId:()=>'test-event'};}
+  })};
+  c.addEventToCalendar(p.name,p.phone,p.email,p.date,'17:30','1 人');
+  assert.equal(event.start.getTime(),Date.parse(p.date+'T17:30:00+08:00'));
+  assert.equal(event.end-event.start,60*60*1000);
+  c.addEventToCalendar(p.name,p.phone,p.email,p.date,'19:30','1 人');
+  assert.equal(event.end.getTime(),Date.parse(p.date+'T20:30:00+08:00'));
+});
 check('Sunday remains closed',()=>{const f=fixture();assert.equal(f.c.availability('2026-10-11',f.bookings.data,{}, {},f.now)[0].state,'blocked');});
 check('One confirmed group blocks slot regardless of count',()=>{const f=fixture();f.bookings.data.push(['','','','','2026-10-10','14:00',500,'確認']);assert.equal(f.c.availability('2026-10-10',f.bookings.data,{}, {},f.now)[0].state,'full');});
 for(const status of ['取消','待付款','待付保證金','未付款'])check(status+' does not reserve a slot',()=>{const f=fixture();f.bookings.data.push(['','','','','2026-10-10','14:00',5,status]);assert.equal(f.c.availability('2026-10-10',f.bookings.data,{}, {},f.now)[0].state,'available');});
 check('Three-hour buffer applies across midnight',()=>{const f=fixture();assert.equal(f.c.availability('2026-10-10',f.bookings.data,{}, {buffer_hours:16},new Date('2026-10-09T23:00:00+08:00'))[0].state,'past');});
-check('20:00 holiday endpoint maps onto the existing slots',()=>{const f=fixture();f.holidays.data.push(['2026-10-10','公休','17:00-20:00']);assert.deepEqual(Array.from(f.c.getHolidays()['2026-10-10'].slots),['17:00','17:30','18:00','18:30','19:00','19:30']);});
+check('A booking may end when a partial closure begins but cannot overlap it',()=>{
+  const f=fixture(),date='2026-10-10';
+  f.holidays.data.push([date,'公休','17:00-20:00']);
+  assert.deepEqual(Array.from(f.c.getHolidays()[date].slots),['16:30','17:00','17:30','18:00','18:30','19:00','19:30']);
+  const states=slotStates(f,date);
+  assert.equal(states['16:00'],'available');
+  assert.equal(states['16:30'],'blocked');
+  assert.equal(submitGroup(f,date,'16:30',1).code,'UNAVAILABLE');
+  assert.equal(submitGroup(f,date,'16:00',2).status,'ok');
+});
+check('19:30 normally ends at 20:30 but respects closures after the last start',()=>{
+  const f=fixture(),date='2026-10-10';
+  assert.equal(submitGroup(f,date,'19:30',1).status,'ok');
+  assert.equal(slotStates(f,date)['19:00'],'reserved');
+  assert.equal(slotStates(f,date)['18:30'],'available');
+  for(const hours of ['20:00','20:00-20:30','19:45-20:30']){
+    const g=fixture();
+    g.holidays.data.push([date,'公休',hours]);
+    assert.equal(slotStates(g,date)['19:30'],'blocked');
+    assert.equal(submitGroup(g,date,'19:30',1).code,'UNAVAILABLE');
+  }
+});
 check('Whole-day holiday wins over later partial rows',()=>{const f=fixture();f.holidays.data.push(['2026-10-10','公休',''],['2026-10-10','預約已滿','14:00-15:00']);assert.equal(f.c.getHolidays()['2026-10-10'].type,'closed');});
-check('Partial holiday rows merge',()=>{const f=fixture();f.holidays.data.push(['2026-10-10','公休','14:00'],['2026-10-10','公休','15:00']);assert.equal(f.c.getHolidays()['2026-10-10'].slots.length,2);});
+check('Partial holiday rows merge',()=>{const f=fixture();f.holidays.data.push(['2026-10-10','公休','14:00'],['2026-10-10','公休','15:00']);assert.deepEqual(Array.from(f.c.getHolidays()['2026-10-10'].slots),['14:00','14:30','15:00']);});
 check('Frontend numeric count and request ID satisfy validation',()=>{const f=fixture();assert.equal(f.c.validateInput(f.payload).count,5);});
 check('Old frontend submission is rejected',()=>{const f=fixture();assert.equal(f.c.validateInput({...f.payload,count:'5 人以上',requestId:undefined}),null);});
 check('Two separate submissions cannot book the same slot',()=>{const f=fixture();assert.equal(f.post(f.payload).status,'ok');assert.equal(f.post({...f.payload,phone:'0923456789',requestId:'request_2345678901'}).code,'SLOT_FULL');assert.equal(f.bookings.data.length,2);});

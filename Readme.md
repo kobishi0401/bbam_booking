@@ -4,20 +4,19 @@
 
 BBAM 線上預約系統是為瑜伽工作室「BBAM Beautiful Body And Mind」開發的完整線上預約平台。系統提供使用者友善的介面，支援日期選擇、時段預約、客戶資料填寫等核心功能。
 
-營業時間：週一至週六 14:00-20:00（最晚預約 19:30）
-週日休息
+週一至週六可預約，週日公休。14:00 起每半小時可選一次開始時間，末班為 19:30～20:30。
 
 ## 核心功能
 
 日期選擇
 - 互動式日曆介面
 - 公休日設定顯示
-- 週一至週六採相同預約規則
+- 週一至週五每天最多 3 組，週六不限每日組數
 - 過去日期禁用
 
 時段管理
 - 14:00-19:30 時段選擇（30 分鐘間隔）
-- 每時段限一組，人數不影響容量
+- 每組預留 1 小時，人數不影響容量。17:30 已訂時，17:00、17:30 和 18:00 停用，18:30 起可再預約
 - 動態時段狀態更新
 
 預約資訊收集
@@ -48,22 +47,34 @@ BBAM 線上預約系統是為瑜伽工作室「BBAM Beautiful Body And Mind」�
 
 ```
 bbam_booking/
-├── frontend/
-│   └── index.html          # 主頁面（完整 HTML+CSS+JS）
+├── index.html              # GitHub Pages 主頁面（完整 HTML+CSS+JS）
+├── tests/                  # 測試與本機預覽
+├── package.json            # 開發指令
 ├── backend/
 │   └── code.js             # Google Apps Script 後端邏輯
-├── README.md               # 本文件
+├── Readme.md               # 本文件
 └── .git/                   # 版本控制
 ```
 
+## 本機開發與測試
+
+使用 Node.js 20 以上版本，在專案根目錄執行下列指令。若電腦沒有 Chromium，首次執行測試前先跑 `npx playwright install chromium`。
+
+```sh
+npm ci
+npm test
+npm run dev
+```
+
+開啟 [本機預覽](http://127.0.0.1:3000/)。頁首列出三個測試日期，可檢查 17:30 已訂、平日額滿及週六已訂 3 組的狀況。預覽將 `backend/code.js` 接到記憶體內的模擬試算表，重啟後清空。使用虛構資料即可，預覽不寄信、不傳 LINE，也不會建立 Google 日曆事件。
+
+直接開啟根目錄的 `index.html` 會連到正式 API。開發時請使用預覽。
+
 ## 部署說明
 
-### 前端部署
+更新現有系統請依[部署步驟](docs/deployment.md)先部署 Apps Script，通過唯讀檢查後再合併 GitHub Pages 的前端變更。
 
-1. 開啟 `frontend/index.html` 在瀏覽器中
-2. 修改 API 端點為 Google Apps Script 部署網址
-
-### 後端部署
+### 首次建立後端
 
 1. 建立 Google Sheet，包含以下工作表：
    - 工作室預約紀錄
@@ -160,7 +171,3 @@ BBAM Beautiful Body And Mind 工作室
 ## 授權
 
 Copyright © Kobishi. All rights reserved.
-
-## 最新修正與部署
-
-請依 [部署說明](docs/deployment.md) 先更新後端並驗證，再切換前端。

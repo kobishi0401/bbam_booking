@@ -6,6 +6,9 @@ const SUBMISSION_SHEET = '提交紀錄';
 const SENDER_NAME = 'BBAM Beautiful Body And Mind';
 const REPLY_EMAIL = 'info@bbam.com.tw';
 const TZ = 'Asia/Taipei';
+const WEEKDAY_GROUP_LIMIT = 3;
+const BOOKING_MINUTES = 60;
+const BOOKING_MS = BOOKING_MINUTES * 60000;
 const SLOTS = ['14:00','14:30','15:00','15:30','16:00','16:30','17:00','17:30','18:00','18:30','19:00','19:30'];
 const PROPS = PropertiesService.getScriptProperties();
 const LINE_TOKEN = PROPS.getProperty('LINE_TOKEN');
@@ -119,7 +122,8 @@ function bufferHours(settings) {
 }
 function getSettings(settings) {
   var s=settings||readSettings();
-  return {buffer_hours:String(bufferHours(s)),turnstile_site_key:s.turnstile_site_key||'',bot_required:PROPS.getProperty('ALLOW_UNPROTECTED_TEST_ONLY')!=='true'};
+  return {buffer_hours:String(bufferHours(s)),turnstile_site_key:s.turnstile_site_key||'',bot_required:PROPS.getProperty('ALLOW_UNPROTECTED_TEST_ONLY')!=='true',
+    booking_minutes:BOOKING_MINUTES,weekday_group_limit:WEEKDAY_GROUP_LIMIT};
 }
 function getHolidays() {
   var sheet=database().getSheetByName(HOLIDAY_SHEET), holidays={};
@@ -135,8 +139,12 @@ function getHolidays() {
       var validTime=function(t){return /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(t.trim());};
       if(parts.length>2 || !parts.every(validTime)) throw new Error('公休日設定第'+(index+2)+'列時段格式不正確');
       var start=slotString(parts[0]), end=slotString(parts[1]||parts[0]);
-      if(start>end || (parts.length===1 && SLOTS.indexOf(start)<0)) throw new Error('公休日設定第'+(index+2)+'列時段不在可用範圍');
-      SLOTS.forEach(function(slot){if(slot>=start && slot<=end && blocked.indexOf(slot)<0) blocked.push(slot);});
+      if(start>end || (parts.length===1 && SLOTS.indexOf(start)<0 && start!=='20:00')) throw new Error('公休日設定第'+(index+2)+'列時段不在可用範圍');
+      // A closure includes its last listed start. A booking can end at the start of a closure.
+      var closedFrom=startTime(date,start);
+      SLOTS.forEach(function(slot){
+        if(slot<=end && startTime(date,slot)+BOOKING_MS>closedFrom && blocked.indexOf(slot)<0) blocked.push(slot);
+      });
     });
     var existing=holidays[date];
     // Every row for a date applies: whole-day closure wins; partial rows merge.
@@ -148,25 +156,47 @@ function getHolidays() {
 }
 function occupiesSlot(status) { return ['取消','待付款','待付保證金','未付款'].indexOf(String(status).trim())<0; }
 function countLabel(count) { return Number(count)===5 ? '5 人以上' : count+' 人'; }
+// Each active row is one group, even if two historical rows share a start.
+// The monthly read starts at E. Other reads include columns A through D.
+function indexBookings(rows,dateColumn,prefix) {
+  var byDate=Object.create(null);
+  rows.forEach(function(row) {
+    if (!occupiesSlot(row[dateColumn+3])) return;
+    var date=dayString(row[dateColumn]);
+    if (!date.startsWith(prefix)) return;
+    var start=startTime(date,slotString(row[dateColumn+1]));
+    if (!Number.isFinite(start)) return;
+    if (!byDate[date]) byDate[date]=[];
+    byDate[date].push(start);
+  });
+  return byDate;
+}
 function availability(date,rows,holidays,settings,now,occupied) {
   if (!inWindow(date,now)) throw new Error('INVALID_DATE');
-  var holiday=holidays[date], sunday=new Date(date+'T00:00:00+08:00').getUTCDay()===6;
-  // Sunday in Taipei is Saturday 16:00 UTC.
+  // The date string already represents the Taipei calendar day.
+  var weekday=new Date(date+'T00:00:00Z').getUTCDay(), holiday=holidays[date];
+  var starts=(occupied || indexBookings(rows.slice(1),4,date))[date] || [];
+  var dayFull=weekday>=1 && weekday<=5 && starts.length>=WEEKDAY_GROUP_LIMIT;
+  var cutoff=now.getTime()+bufferHours(settings)*3600000;
+  var closed=weekday===0 || (holiday && holiday.type==='closed');
   return SLOTS.map(function(slot) {
-    var state='available';
-    if (startTime(date,slot)<now.getTime()+bufferHours(settings)*3600000) state='past';
-    else if (sunday || (holiday && (holiday.type==='closed' || holiday.slots.indexOf(slot)>=0))) state='blocked';
-    else if (occupied ? occupied[date+'|'+slot] : rows.slice(1).some(function(row) {return occupiesSlot(row[7]) && dayString(row[4])===date && slotString(row[5])===slot;})) state='full';
-    return {slot:slot,state:state};
+    var start=startTime(date,slot);
+    if (start<cutoff) return {slot:slot,state:'past'};
+    if (closed || (holiday && holiday.slots.indexOf(slot)>=0)) return {slot:slot,state:'blocked'};
+    if (starts.indexOf(start)>=0) return {slot:slot,state:'full'};
+    // Older clients accept only the original states. Supply the reason separately.
+    if (dayFull) return {slot:slot,state:'blocked',reason:'day_full'};
+    if (starts.some(function(t){return Math.abs(start-t)<BOOKING_MS;})) return {slot:slot,state:'blocked',reason:'reserved'};
+    return {slot:slot,state:'available'};
   });
 }
 function monthAvailability(month,now) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('INVALID_MONTH');
   var today=dayString(now),year=Number(month.slice(0,4)),number=Number(month.slice(5)),end=new Date(Date.UTC(year,number,0)).getUTCDate();
   if (!inWindow(month+'-'+('0'+end).slice(-2),now) && !inWindow(month+'-01',now)) throw new Error('INVALID_MONTH');
-  var sheet=bookingSheet(),last=sheet.getLastRow(),occupied={};
+  var sheet=bookingSheet(),last=sheet.getLastRow();
   // Read only date, slot, count, status once. Never return customer records.
-  if(last>1) sheet.getRange(2,5,last-1,4).getValues().forEach(function(row){var date=dayString(row[0]);if(date.slice(0,7)===month&&occupiesSlot(row[3]))occupied[date+'|'+slotString(row[1])]=true;});
+  var occupied=last>1 ? indexBookings(sheet.getRange(2,5,last-1,4).getValues(),0,month+'-') : {};
   var holidays=getHolidays(),settings=readSettings(),days={};
   for(var day=1;day<=end;day++){var date=month+'-'+('0'+day).slice(-2);if(date>=today&&inWindow(date,now))days[date]=availability(date,[],holidays,settings,now,occupied);}
   return {status:'ok',month:month,days:days,holidays:holidays,settings:getSettings(settings),generatedAt:now.toISOString()};
@@ -216,6 +246,20 @@ function verifyBot(p) {
   } catch (err) {return failure('BOT_UNAVAILABLE','驗證服務暫時無法使用');}
 }
 function safeCell(value) {return /^[\s]*[=+@-]/.test(value) ? "'"+value : value;}
+// Called under the script lock for both new bookings and deposit confirmations.
+function bookingConflict(p,rows,now) {
+  var choice=inWindow(p.date,now)
+    ? availability(p.date,rows,getHolidays(),readSettings(),now)[SLOTS.indexOf(p.slot)]
+    : {state:'blocked'};
+  if (choice.reason==='day_full') return failure('DAY_FULL','當日預約已額滿，請選擇其他日期');
+  if (choice.state==='full' || choice.reason==='reserved') return failure('SLOT_FULL','此時段與其他預約重疊，請選擇其他時段');
+  if (choice.state!=='available') return failure('UNAVAILABLE','此日期或時段不開放預約');
+
+  var pending=rows.slice(1).filter(function(r){
+    return occupiesSlot(r[7]) && normalizePhone(r[2])===p.phone && validDate(dayString(r[4])) && startTime(dayString(r[4]),slotString(r[5]))>now.getTime();
+  }).length;
+  return pending>=3 ? failure('BOOKING_LIMIT','同一手機最多保留3筆尚未到期的預約') : null;
+}
 function doPost(e) {
   var raw;
   try {
@@ -241,12 +285,7 @@ function doPost(e) {
     }
     var recent=attempts.slice(1).filter(function(r){return r[1]===phoneHash && Number(r[0])>now.getTime()-60000;});
     if (recent.length>=3) return corsOutput(failure('RATE_LIMIT','同一手機60秒內最多提交3次，請稍後再試'));
-    var currentState=inWindow(p.date,now) ? availability(p.date,rows,getHolidays(),readSettings(),now).filter(function(s){return s.slot===p.slot;})[0].state : 'blocked';
-    var pending=rows.slice(1).filter(function(r){return occupiesSlot(r[7]) && normalizePhone(r[2])===p.phone && validDate(dayString(r[4])) && startTime(dayString(r[4]),slotString(r[5]))>now.getTime();}).length;
-    if (currentState==='full') result=failure('SLOT_FULL','此時段已預約，請選擇其他時段');
-    else if (currentState!=='available') result=failure('UNAVAILABLE','此日期或時段不開放預約');
-    else if (pending>=3) result=failure('BOOKING_LIMIT','同一手機最多保留3筆尚未到期的預約');
-    else result=verifyBot(p);
+    result=bookingConflict(p,rows,now) || verifyBot(p);
     var badRecords=[];
     if (!result) {
       badRecords=checkPhoneRecord(p.phone);
@@ -311,24 +350,8 @@ function addEventToCalendar(name, phone, email, date, slot, count) {
     cal = CalendarApp.getDefaultCalendar();
   }
 
-  // 處理時間 slot (例如 slot 是 "14:00" 或 "14:00-15:00")
-  var startTimeStr = slot;
-  var endTimeStr = "";
-
-  if (slot.indexOf('-') !== -1) {
-    var parts = slot.split('-');
-    startTimeStr = parts[0].trim();
-    endTimeStr = parts[1].trim();
-  }
-
-  var startDateTime = new Date(date + 'T' + startTimeStr + ':00+08:00');
-  var endDateTime;
-
-  if (endTimeStr) {
-    endDateTime = new Date(date + 'T' + endTimeStr + ':00+08:00');
-  } else {
-    endDateTime = new Date(startDateTime.getTime() + 30 * 60000);
-  }
+  var startDateTime = new Date(startTime(date,slotString(slot)));
+  var endDateTime = new Date(startDateTime.getTime() + BOOKING_MS);
 
   var title = '【預約】' + name + ' (' + count + ')';
   var description = '姓名：' + name + '\n電話：' + phone + '\n信箱：' + email + '\n人數：' + count + '\n地點：台中市中區三民路二段46號8樓-2';
@@ -479,10 +502,11 @@ function confirmDepositRow(sheet,index) {
     var raw={name:String(row[1]).replace(/^'/,''),phone:normalizePhone(row[2]),email:String(row[3]).replace(/^'/,''),date:dayString(row[4]),slot:slotString(row[5]),count:parseInt(String(row[6]),10),requestId:row[8]||Utilities.getUuid()};
     var p=validateInput(raw);
     if (!p) throw new Error('預約資料不完整，請確認姓名、手機、Email、日期、時段與人數');
-    var now=new Date(), state=inWindow(p.date,now)?availability(p.date,rows,getHolidays(),readSettings(),now).filter(function(s){return s.slot===p.slot;})[0].state:'blocked';
-    if (state!=='available') throw new Error('此時段已無空位或不開放，請聯繫客人另選時段；本筆仍維持待付款');
-    var pending=rows.slice(1).filter(function(r){return occupiesSlot(r[7])&&normalizePhone(r[2])===p.phone&&validDate(dayString(r[4]))&&startTime(dayString(r[4]),slotString(r[5]))>now.getTime();}).length;
-    if(pending>=3)throw new Error('同一手機最多保留3筆尚未到期的預約');
+    var conflict=bookingConflict(p,rows,new Date());
+    if (conflict) {
+      var message=conflict.code==='SLOT_FULL' ? '此時段已無空位，請聯繫客人另選時段' : conflict.message;
+      throw new Error(message+'，本筆仍維持待付款');
+    }
     var col=metadataColumn(sheet), result={status:'ok',message:'預約成功'};
     sheet.getRange(index,col,1,6).setValues([[p.requestId,fingerprint(p),JSON.stringify(result),'{}','','']]);
     sheet.getRange(index,8).setValue('確認');SpreadsheetApp.flush();
